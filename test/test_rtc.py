@@ -28,12 +28,6 @@ TIMEKEEPING_REGISTERS = {
 }
 
 CONTROL_REGISTER = 0x07
-SQW_FREQUENCIES = {
-    "1hz": 0b00,
-    "4096hz": 0b01,
-    "8192hz": 0b10,
-    "32768hz": 0b11,
-}
 
 
 def bcd_to_int(value: int) -> int:
@@ -63,35 +57,9 @@ class I2CBus:
         os.write(self.fd, bytes([register]))
         return os.read(self.fd, 1)[0]
 
-    def write_register(self, register: int, value: int) -> None:
-        if self.fd is None:
-            raise RuntimeError("I2C bus is not open")
-
-        os.write(self.fd, bytes([register, value & 0xFF]))
-
 
 def read_timekeeping_registers(bus: I2CBus) -> dict[int, int]:
     return {register: bus.read_register(register) for register in TIMEKEEPING_REGISTERS}
-
-
-def configure_square_wave(bus: I2CBus, frequency: str) -> int:
-    value = 0x40 | SQW_FREQUENCIES[frequency]
-    bus.write_register(CONTROL_REGISTER, value)
-    return bus.read_register(CONTROL_REGISTER)
-
-
-def disable_square_wave(bus: I2CBus) -> int:
-    value = bus.read_register(CONTROL_REGISTER)
-    value &= ~0x40
-    bus.write_register(CONTROL_REGISTER, value)
-    return bus.read_register(CONTROL_REGISTER)
-
-
-def set_oscillator_start(bus: I2CBus) -> int:
-    value = bus.read_register(0x00)
-    value |= 0x80
-    bus.write_register(0x00, value)
-    return bus.read_register(0x00)
 
 
 def decode_control(value: int) -> list[tuple[str, int, str, str]]:
@@ -258,22 +226,6 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Only read MCP7940N registers; skip device-node, dmesg, and I2C scan checks.",
     )
-    parser.add_argument(
-        "--enable-sqw",
-        choices=sorted(SQW_FREQUENCIES),
-        metavar="FREQ",
-        help="Configure MFP as square-wave output: 1hz, 4096hz, 8192hz, or 32768hz.",
-    )
-    parser.add_argument(
-        "--disable-sqw",
-        action="store_true",
-        help="Disable square-wave output on MFP.",
-    )
-    parser.add_argument(
-        "--set-st",
-        action="store_true",
-        help="Set RTCSEC bit 7 to start the MCP7940N oscillator.",
-    )
     return parser.parse_args()
 
 
@@ -287,21 +239,7 @@ def main() -> int:
 
     try:
         with I2CBus(args.bus, args.address) as bus:
-            if args.enable_sqw and args.disable_sqw:
-                raise SystemExit("--enable-sqw and --disable-sqw are mutually exclusive")
-
-            if args.enable_sqw:
-                control = configure_square_wave(bus, args.enable_sqw)
-                print(f"configured_mfp_square_wave={args.enable_sqw}")
-            elif args.disable_sqw:
-                control = disable_square_wave(bus)
-                print("configured_mfp_square_wave=disabled")
-            else:
-                control = bus.read_register(CONTROL_REGISTER)
-
-            if args.set_st:
-                rtcsec = set_oscillator_start(bus)
-                print(f"set_st=1 RTCSEC=0x{rtcsec:02x} b{rtcsec:08b}")
+            control = bus.read_register(CONTROL_REGISTER)
 
             first = read_timekeeping_registers(bus)
             second = None
@@ -319,14 +257,19 @@ def main() -> int:
         raise SystemExit(f"I2C read failed on bus {args.bus} address 0x{args.address:02x}: {exc}")
 
     print(f"bus=/dev/i2c-{args.bus} address=0x{args.address:02x}")
-    print_registers(first)
+    latest = second if second is not None else first
+    print_registers(latest)
     print_control(control)
-    print(f"decoded_time={decode_datetime(first)}")
+    print(f"decoded_time={decode_datetime(latest)}")
 
     print("status:")
-    for name, enabled, true_description, false_description in decode_status(first):
+    for name, enabled, true_description, false_description in decode_status(latest):
         description = true_description if enabled else false_description
         print(f"  {name:<7} = {int(enabled)}  {description}")
+
+    battery_enabled = bool(latest[0x03] & 0x08)
+    print(f"{'PASS' if battery_enabled else 'FAIL'}: battery backup enable bit (VBATEN)")
+    print("Battery presence, voltage, and power-off time retention are not tested.")
 
     if second is not None:
         first_seconds = first[0x00] & 0x7F
@@ -337,11 +280,22 @@ def main() -> int:
         if not ticking:
             return 1
 
-    if not (first[0x03] & 0x20):
+    if not (latest[0x03] & 0x20) or not battery_enabled:
         return 1
 
     return system_status
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        status = main()
+    except SystemExit as exc:
+        if exc.code is None or exc.code == 0:
+            raise
+        if isinstance(exc.code, int):
+            status = exc.code
+        else:
+            print(exc.code, file=sys.stderr)
+            status = 1
+    print(f"\n{'PASS' if status == 0 else 'FAIL'}: RTC test", flush=True)
+    sys.exit(status)

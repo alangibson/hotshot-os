@@ -54,7 +54,7 @@ kernel=kernel8_rt.img
 
 # I2C + RTC
 dtparam=i2c_arm=on
-dtoverlay=i2c-rtc,ds1307
+dtoverlay=i2c-rtc,mcp7940x
 
 # SPI
 dtparam=spi=on
@@ -78,5 +78,7 @@ gpio=20=op,dl
 gpio=21=op,dl
 # Arc OK
 gpio=26=ip,pu
+# Shared motor enable (Q302 inverts GPIO27): default disabled low
+gpio=27=op,dl
 
 force_turbo=1

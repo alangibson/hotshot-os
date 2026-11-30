@@ -50,7 +50,7 @@ install_overlay() {
 }
 
 install_dependencies() {
-	echo "installing build dependencies"
+	echo "installing build and hardware diagnostic dependencies"
 	run_sudo apt update
 	run_sudo apt install -y \
 		bc \
@@ -60,10 +60,44 @@ install_dependencies() {
 		dwarves \
 		flex \
 		git \
+		i2c-tools \
 		libelf-dev \
 		libssl-dev \
 		"linux-headers-${KERNEL_RELEASE}" \
+		python3 \
+		util-linux-extra \
 		xz-utils
+}
+
+initialize_rtc() {
+	local rtc_path rtc_name rtc_device=""
+
+	for rtc_path in /sys/class/rtc/rtc*; do
+		[[ -r "${rtc_path}/name" ]] || continue
+		rtc_name=$(<"${rtc_path}/name")
+		if [[ "${rtc_name}" == mcp7940x ]]; then
+			rtc_device="/dev/${rtc_path##*/}"
+			break
+		fi
+	done
+
+	if [[ -z "${rtc_device}" || ! -c "${rtc_device}" ]]; then
+		echo "RTC initialization deferred: the MCP7940N RTC device is not available."
+		echo "Reboot to activate the mcp7940x overlay, then rerun ./install.sh."
+		return
+	fi
+
+	require_command timedatectl
+	require_command hwclock
+	if [[ "$(timedatectl show --property=NTPSynchronized --value)" != yes ]]; then
+		echo "RTC initialization stopped: system time is not synchronized. Sync system time, then rerun ./install.sh." >&2
+		return 1
+	fi
+
+	# The MCP7940x kernel driver's set_time operation sets ST and VBATEN.
+	echo "setting ${rtc_device} from synchronized system time and enabling oscillator/battery backup"
+	run_sudo hwclock --rtc "${rtc_device}" --systohc --utc
+	run_sudo hwclock --rtc "${rtc_device}" --show --utc
 }
 
 check_kernel_build_dir() {
@@ -174,4 +208,7 @@ patch_mcp23s17_spi_driver
 build_mcp23s17_spi_module
 install_mcp23s17_spi_module
 
+initialize_rtc
+
 echo "boot overlays, config, and patched MCP23S17 SPI module installed; reboot required"
+echo "If RTC initialization was deferred, rerun ./install.sh after reboot and time synchronization."

@@ -36,12 +36,19 @@ sudo apt install libgpiod-dev gpiod
 
 ```bash
 sudo apt install device-tree-compiler
-cd /home/operator/hotshot-os
 ./install.sh
 sudo reboot
 ```
 
 `install.sh` installs the build dependencies, builds and installs `spi0-7cs.dts` and `mcp23s17-spi0-6.dts`, installs `config.txt`, patches and rebuilds the MCP23S17 SPI kernel module, and refreshes the boot initramfs. GPIO0 is used as the CS6 chip-select pin for the MCP23S17 on `spi0.6`.
+
+##### Confirm SPI
+
+```sh
+ls -la /dev/spi*
+```
+
+##### Confirm MCP23S173
 
 After reboot, confirm the MCP23S17 is bound:
 
@@ -54,12 +61,31 @@ The kernel may log `Fixed dependency cycle(s)` for the MCP23S17 `pullups` pinctr
 
 #### Configure RTC
 
+The board uses MCP7940N at I2C address `0x6f`; use the `mcp7940x`
+overlay, not `ds1307`. The repository's `config.txt` already selects it.
+
+`install.sh` installs `python3`, `i2c-tools`, and `util-linux-extra`, copies
+the corrected boot configuration, and initializes the RTC through `hwclock`
+in `initialize_rtc()`. It selects the `mcp7940x` device by its sysfs name and
+requires `timedatectl` to report synchronized system time before writing it.
+The kernel driver's time-setting operation enables the oscillator and battery
+backup. If the RTC device is not yet available, reboot to activate the overlay
+and rerun `./install.sh`. An RTC initialization failure makes
+the installer fail rather than reporting a successful hardware setup.
+
+To check the RTC without changing its configuration from the OS checkout:
+
+```sh
+python3 test/test_rtc.py
+```
+
+The test is read-only: it checks that the clock advances, OSCRUN is set,
+and battery backup is enabled (VBATEN). This checks configuration, not battery
+voltage or retention through a power outage. Setting RTC time also clears the
+hardware PWRFAIL flag.
+
 ```bash
-sudo apt install -y util-linux-extra
-sudo tee -a /boot/firmware/config.txt <<"EOF"
-dtparam=i2c_arm=on
-dtoverlay=i2c-rtc,mcp7940x
-EOF
+# Reboot after install.sh to activate the MCP7940N overlay.
 sudo reboot
 ```
 
@@ -140,6 +166,26 @@ sudo reboot
 ```bash
 sudo apt install -y  linuxcnc-uspace linuxcnc-uspace-dev
 ```
+
+## Motor limit switch test
+
+Run `./test/test_motor_limit.sh 1` to sample switch 1 once per second for
+ten seconds. Select 1–4, or use `0` (or omit the argument) to test all four
+sequentially, ten seconds each. This reads MCP23S17 GPB4–GPB7 on `spi0.6`
+(offsets 12–15), using `gpioget` from libgpiod 2.x. LOW means the NC loop is
+healthy; HIGH means triggered, broken, or unplugged. It does not move motors.
+
+## TMC2130 hardware tests
+
+`config.txt` initializes BCM GPIO27 (physical header pin 13) low, keeping
+the motors disabled at boot. This board-level enable is active high: Q302
+inverts it through the E-stop relay to the driver modules' active-low EN pins.
+
+Standalone motor rotation and StallGuard calibration tests are in
+[`test/test_tmc2130`](test/test_tmc2130/README.md). This directory includes
+the SPI configuration helper, a standalone Makefile, and a desktop-to-Pi
+rotation wrapper. These tests use standard LinuxCNC components and do not
+depend on the custom `hotshot` driver.
 
 ### References
 
