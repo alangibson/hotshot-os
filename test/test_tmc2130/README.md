@@ -4,6 +4,9 @@ These tests use standard LinuxCNC `stepgen`, `hal_pi_gpio`, and `threads`,
 plus the standalone `tmc2130-config.c` helper accessing Linux spidev. They do
 not load or link the custom `hotshot` HAL driver.
 
+For TMC5160 modules (the preferred driver) use
+[`../test_tmc5160`](../test_tmc5160/README.md) instead.
+
 Run all commands below from `hotshot-os/test/test_tmc2130/`. Building requires
 a C compiler and Linux SPI headers; hardware execution requires LinuxCNC on
 the Raspberry Pi and access to GPIO and `/dev/spidev0.2` through `spidev0.5`.

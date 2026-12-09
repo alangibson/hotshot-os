@@ -175,16 +175,18 @@ sequentially, ten seconds each. This reads MCP23S17 GPB4–GPB7 on `spi0.6`
 (offsets 12–15), using `gpioget` from libgpiod 2.x. LOW means the NC loop is
 healthy; HIGH means triggered, broken, or unplugged. It does not move motors.
 
-## TMC2130 hardware tests
+## Motor driver hardware tests
 
 `config.txt` initializes BCM GPIO27 (physical header pin 13) low, keeping
 the motors disabled at boot. This board-level enable is active high: Q302
 inverts it through the E-stop relay to the driver modules' active-low EN pins.
 
 Standalone motor rotation and StallGuard calibration tests are in
-[`test/test_tmc2130`](test/test_tmc2130/README.md). This directory includes
-the SPI configuration helper, a standalone Makefile, and a desktop-to-Pi
-rotation wrapper. These tests use standard LinuxCNC components and do not
+[`test/test_tmc5160`](test/test_tmc5160/README.md) for TMC5160 modules (the
+preferred driver) and [`test/test_tmc2130`](test/test_tmc2130/README.md) for
+TMC2130 modules. Each helper checks the chip version and refuses the other
+family. Each directory includes the SPI configuration helper, a standalone
+Makefile, and a desktop-to-Pi rotation wrapper. These tests use standard LinuxCNC components and do not
 depend on the custom `hotshot` driver.
 
 ### References
